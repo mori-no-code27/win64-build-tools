@@ -19,7 +19,7 @@ jobs:
           @'
           import "wtypes.idl";
           [uuid(c708f39b-41ce-4211-9a0e-d89e735691b4), version(1.0),
-           explicit_handle, pointer_default(ref)]
+           pointer_default(ref)]
           interface LocalRefs
           {
               error_status_t PublishLocalRefs(
