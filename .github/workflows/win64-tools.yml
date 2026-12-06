@@ -16,6 +16,7 @@ jobs:
             # Resolve against an empty package database so the offline kit includes dependencies.
             touch /tmp/empty-status
             apt-get -o Dir::State::status=/tmp/empty-status -o Dir::Cache::archives=/out/debian --download-only --no-install-recommends -y install gcc-mingw-w64-x86-64-posix mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
+            mkdir -p /var/cache/apt/archives/partial
             cp /out/debian/*.deb /var/cache/apt/archives/
             apt-get --no-download --no-install-recommends -y install gcc-mingw-w64-x86-64-posix mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
             printf "%s\n" "#include <windows.h>" "int main(void) { return GetCurrentProcessId() == 0; }" >/tmp/check.c
@@ -44,4 +45,3 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
-          
