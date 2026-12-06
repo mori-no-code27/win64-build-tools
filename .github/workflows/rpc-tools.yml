@@ -1,0 +1,66 @@
+name: Prepare RPC tools
+on:
+  push:
+    paths:
+      - '.github/workflows/rpc-tools.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  generate:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Generate and compile x64 local RPC stubs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -Path kit -ItemType Directory | Out-Null
+          Set-Location kit
+          @'
+          import "wtypes.idl";
+          [uuid(c708f39b-41ce-4211-9a0e-d89e735691b4), version(1.0),
+           explicit_handle, pointer_default(ref)]
+          interface LocalRefs
+          {
+              error_status_t PublishLocalRefs(
+                  [in] handle_t binding,
+                  [in] byte context[128],
+                  [in, system_handle(sh_process, 0x1000)] HANDLE processRef,
+                  [in, system_handle(sh_file, 0x00100081)] HANDLE fileRef);
+          }
+          '@ | Set-Content -Encoding ascii localrefs.idl
+          $finder = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $finder -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC x64 build tools unavailable' }
+          $env:VCSETUP = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          @'
+          @echo off
+          call "%VCSETUP%" || exit /b 1
+          where midl.exe > toolchain.txt || exit /b 1
+          echo SDK=%WindowsSDKVersion% >> toolchain.txt
+          echo MSVC=%VCToolsVersion% >> toolchain.txt
+          midl /nologo /env x64 /target NT100 /robust /Oicf /client stub /server stub localrefs.idl || exit /b 1
+          cl /nologo /c /O2 /MD /D_WIN32_WINNT=0x0A00 localrefs_c.c localrefs_s.c || exit /b 1
+          dumpbin /symbols localrefs_s.obj > server-symbols.txt || exit /b 1
+          dumpbin /symbols localrefs_c.obj > client-symbols.txt || exit /b 1
+          '@ | Set-Content -Encoding ascii build.cmd
+          & cmd.exe /d /c build.cmd
+          if ($LASTEXITCODE -ne 0) { throw "SDK build failed ($LASTEXITCODE)" }
+          if (!(Select-String -Quiet -SimpleMatch 'LocalRefs_v1_0_s_ifspec' server-symbols.txt)) { throw 'Missing server interface' }
+          if (!(Select-String -Quiet -SimpleMatch 'PublishLocalRefs' client-symbols.txt)) { throw 'Missing client entry' }
+          foreach ($f in 'localrefs.h','localrefs_c.c','localrefs_s.c','localrefs_c.obj','localrefs_s.obj') {
+            if (!(Test-Path $f -PathType Leaf)) { throw "Missing $f" }
+          }
+          Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Out-File -FilePath ../SHA256SUMS -Encoding ascii
+          Move-Item ../SHA256SUMS .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpc-tools
+          path: kit/
+          if-no-files-found: error
+          retention-days: 2
+
+
+
