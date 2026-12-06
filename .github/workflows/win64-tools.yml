@@ -1,0 +1,47 @@
+name: Prepare Win64 tools
+on: workflow_dispatch
+permissions: {}
+jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Collect Debian packages and test the cross compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p kit/debian
+          docker run --rm --platform linux/amd64 -v "$PWD/kit:/out" debian:trixie-slim bash -euc '
+            apt-get update
+            # Resolve against an empty package database so the offline kit includes dependencies.
+            touch /tmp/empty-status
+            apt-get -o Dir::State::status=/tmp/empty-status -o Dir::Cache::archives=/out/debian --download-only --no-install-recommends -y install gcc-mingw-w64-x86-64-posix mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
+            cp /out/debian/*.deb /var/cache/apt/archives/
+            apt-get --no-download --no-install-recommends -y install gcc-mingw-w64-x86-64-posix mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
+            printf "%s\n" "#include <windows.h>" "int main(void) { return GetCurrentProcessId() == 0; }" >/tmp/check.c
+            x86_64-w64-mingw32-gcc /tmp/check.c -o /tmp/check.exe
+            x86_64-w64-mingw32-objdump -f /tmp/check.exe | tee /out/compiler-check.txt
+            grep -q "file format pei-x86-64" /out/compiler-check.txt
+            rm -rf /out/debian/partial /out/debian/lock
+          '
+          docker image inspect --format '{{index .RepoDigests 0}}' debian:trixie-slim >kit/debian-image.txt
+      - name: Download Windows x64 CPython development files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd kit
+          curl --fail --silent --show-error --location --retry 3 -o python.3.13.9.nupkg https://api.nuget.org/v3-flatcontainer/python/3.13.9/python.3.13.9.nupkg
+          unzip -tq python.3.13.9.nupkg
+          unzip -Z1 python.3.13.9.nupkg >python-files.txt
+          for entry in tools/include/Python.h tools/libs/python313.lib tools/python313.dll; do
+            grep -Fxi "$entry" python-files.txt
+          done
+          sha256sum debian/*.deb python.3.13.9.nupkg >SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win64-tools
+          path: kit/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          
